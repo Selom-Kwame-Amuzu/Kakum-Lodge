@@ -35,10 +35,12 @@ Validation rules:
 
 - `checkIn`, `checkOut`: `@NotNull`
 - `guests`: `@NotNull @Min(1)` (use `Integer`, so an omitted value is reported as a field error)
-- `guestName`, `phone`: `@NotBlank`
+- `guestName`: `@NotBlank @Size(max = 100)`
+- `phone`: `@NotBlank` and matches `^\+?[0-9]{7,15}$` (7 to 15 digits, optional leading `+`)
 - `checkOut` must be strictly after `checkIn` → `400`, `fields.checkOut`
-- A stay may cover **at most 90 nights** (`BookingPricing.MAX_STAY_NIGHTS`) → `400`, `fields.checkOut`
+- A stay may cover **at most the configured maximum** (90 nights by default, `booking.max-stay-nights`) → `400`, `fields.checkOut`. The same rule is enforced by `StayValidator` for pricing and quotes; `FlatRateBookingPricing` throws `BadRequestException` with a field map rather than a generic `IllegalArgumentException`.
 - `guests` must not exceed the cabin's `sleeps` → `400`, `fields.guests`
+- Cabin names (`CabinRequest.name`) are `@NotBlank @Size(max = 100)` → `400`, `fields.name`
 - Dates are half-open `[checkIn, checkOut)`: two stays overlap iff `a.checkIn < b.checkOut && b.checkIn < a.checkOut`. Back-to-back stays (checkout day = next check-in, in either direction) are allowed.
 - Past dates are not rejected (the front desk may backfill; avoids date-dependent behavior).
 
@@ -47,7 +49,7 @@ Validation rules:
 | Status | When | Body / headers |
 | --- | --- | --- |
 | `201 Created` | Booking created — or an idempotent replay of a successful create | `Location: {base}/api/bookings/{id}`; body is the existing `BookingResponse` (identical to `GET /api/bookings/{id}`) |
-| `400 Bad Request` | Bean Validation failure, malformed JSON or wrong JSON field type, missing/blank/non-UUID `Idempotency-Key`, `checkOut <= checkIn`, stay longer than 90 nights, `guests > cabin.sleeps` | `ApiError` with `fields` populated |
+| `400 Bad Request` | Bean Validation failure, malformed JSON or wrong JSON field type, missing/blank/non-UUID `Idempotency-Key`, `checkOut <= checkIn`, stay longer than the configured maximum (90 nights by default), `guests > cabin.sleeps` | `ApiError` with `fields` populated |
 | `404 Not Found` | No cabin with `cabinId` | `ApiError`, `fields: {}` |
 | `405 Method Not Allowed` | Wrong HTTP method for the path | `ApiError`, `fields: {}`, `Allow` header |
 | `409 Conflict` | Dates overlap an existing booking for that cabin | `ApiError`, `fields: {}`, message naming the conflict |
@@ -109,11 +111,17 @@ The client cannot safely generate or know a server ID before the first response 
 
 Fingerprint check, overlap check, pricing, booking save, idempotency completion, and history append happen in one critical section **in the service layer** (per-key serialization plus per-cabin serialization so two different keys cannot both pass a check-then-insert race). Locks are fixed-size stripes, so memory does not grow with the number of keys or cabins ever seen. The controller only validates and maps HTTP.
 
-The critical section is mutually exclusive and failure-atomic: the price quote is computed before any write, and if saving the idempotency record or appending history throws, the booking and idempotency record are removed before the exception propagates.
+The stores also expose atomic operations for the same invariants so the service does not rely on a fragile check-then-act sequence: `BookingRepository.saveIfNoOverlap` checks and inserts in one synchronized step, `IdempotencyRepository.saveIfAbsent` uses `putIfAbsent` and returns the existing winner if another request already stored the key, and `BookingHistoryRepository.append` assigns ids and appends under one lock so event ids stay in append order. If `saveIfAbsent` reports an existing winner, the service deletes only its own candidate booking and answers from the winner; on a later failure, rollback removes the idempotency record only if it still points at this request (`deleteIfSame`), so it can never delete another request's record.
 
-### Documented limitation
+The critical section is mutually exclusive and failure-atomic: the price quote is computed before any write, and if saving the idempotency record or appending history throws, the booking and idempotency record are removed before the exception propagates. Any other unexpected exception is logged with its stack trace and returned as a generic `500` `ApiError` by `GlobalExceptionHandler`.
 
-The current app is in-memory; idempotency records, bookings, and history are lost on restart and are not shared across instances. Keys live for the process lifetime. A database-backed deployment would persist these records with a unique key constraint and a transaction — the contract would not change.
+### Documented limitation and storage seams
+
+The current app is in-memory; idempotency records, bookings, and history are lost on restart and are not shared across instances. Keys live for the process lifetime. A database-backed deployment would keep the same contract while moving the invariants into the datastore:
+
+- `BookingRepository.existsOverlap` scans bookings in memory; a real datastore would replace it with a range/exclusion constraint (for example a PostgreSQL exclusion constraint on `cabin_id` and `daterange(check_in, check_out, '[)')`) inside the insert transaction.
+- `BookingRepository.findByCabinId` currently calls `findAll()` and filters in memory (an N+1-style full scan); a real datastore would index `(cabin_id, check_in, check_out)` and query on `cabin_id`.
+- `IdempotencyRepository.saveIfAbsent` maps to a unique key constraint on the idempotency key, and the booking/idempotency/history writes map to one database transaction.
 
 ## 4. Booking history
 
@@ -121,7 +129,7 @@ The current app is in-memory; idempotency records, bookings, and history are los
 - Readable through `GET /api/bookings/{id}/history`, including after a hard delete of the booking.
 - Existing `POST/PUT/DELETE /api/bookings` behaviour and responses remain exactly as they are, but those service mutations also append history events (full snapshot before/after as appropriate), so front-desk changes are reconstructable too.
 - Existing `DELETE /api/bookings/{id}` remains a hard delete from the booking store, so `GET` still returns `404` as today; history survives.
-- Legacy endpoints still accept stays longer than 90 nights (unchanged behaviour); for those legacy events the pricing snapshot is omitted (`priceQuote: null`) so the history store is never filled with an unbounded nightly breakdown.
+- Legacy endpoints still accept stays longer than the configured `booking.max-stay-nights` (unchanged behaviour); for those legacy events the pricing snapshot is omitted (`priceQuote: null`) so the history store is never filled with an unbounded nightly breakdown.
 
 ## 5. Seasonal pricing seam
 
@@ -152,10 +160,16 @@ Returns a price quote without creating a booking:
 }
 ```
 
-- `200 OK` when the quote is calculated; `400 Bad Request` with field detail for missing/invalid `from`/`to`, `to <= from`, or a range longer than 90 nights; `404 Not Found` for an unknown cabin.
-- Uses the same `BookingPricing` abstraction as booking creation, so seasonal pricing will flow through here automatically.
+- `200 OK` when the quote is calculated; `400 Bad Request` with field detail for missing/invalid `from`/`to`, `to <= from`, or a range longer than the configured maximum (90 nights by default); `404 Not Found` for an unknown cabin.
+- Implemented in a dedicated `QuoteService` that depends on `CabinRepository`, `StayValidator`, and the `BookingPricing` abstraction, so the quote endpoint does not drag in booking or idempotency concerns. Seasonal pricing flows through here automatically.
 - Value: guests and the front desk can see the full cost and nightly breakdown before committing, reducing surprises and abandoned bookings; it also makes the seasonal-pricing seam visible to clients without a booking being created.
 
 ## 8. OpenAPI
 
-The new operations are documented with request schemas and validation constraints, `Idempotency-Key` as a UUID, `201` with a `Location` header schema and `BookingResponse`, `400`/`404`/`405`/`409`/`415` responses referencing `ApiError` (including its `fields` map), and the history endpoint. A global OpenAPI customizer adds `405` to every operation and `415` to operations with a request body; operations with integer path or query parameters explicitly document `400`. Existing operations remain documented as they are (with those additive error responses).
+The new operations are documented with request schemas and validation constraints (including the phone pattern and cabin/guest name length bounds), `Idempotency-Key` as a UUID, `201` with a `Location` header schema and `BookingResponse`, `400`/`404`/`405`/`409`/`415` responses referencing `ApiError` (including its `fields` map), and the history endpoint with `priceQuote` marked nullable. A global OpenAPI customizer adds `405`, `406`, and (for operations with a request body) `415` as `ApiError` responses, matching the description claim that all framework errors use that shape; operations with integer path or query parameters explicitly document `400`. Existing operations remain documented as they are (with those additive error responses).
+
+## 9. Configuration and seed data
+
+- `booking.max-stay-nights` (default `90`) replaces the old hardcoded stay limit and is bound through `BookingProperties`.
+- Seed cabins and bookings live in `application.properties` under `seed.cabins[*]` and `seed.bookings[*]` and are bound through `SeedProperties`; the repositories expose `resetToSeed()` for tests.
+- Seed guest names and phone numbers are obviously synthetic placeholders (`Test Guest One`, `0000000001`, `Test Guest Two`, `0000000002`) so no realistic personal data is committed.

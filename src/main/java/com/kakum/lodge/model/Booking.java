@@ -22,6 +22,14 @@ public class Booking {
         this.phone = phone;
     }
 
+    /**
+     * Creates a booking that has not been assigned an identifier yet.
+     */
+    public static Booking unsaved(Long cabinId, LocalDate checkIn, LocalDate checkOut,
+                                  int guests, String guestName, String phone) {
+        return new Booking(null, cabinId, checkIn, checkOut, guests, guestName, phone);
+    }
+
     public Long getId() { return id; }
     public Long getCabinId() { return cabinId; }
     public LocalDate getCheckIn() { return checkIn; }

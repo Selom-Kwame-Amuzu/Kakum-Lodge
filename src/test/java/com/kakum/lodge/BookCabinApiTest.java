@@ -2,12 +2,7 @@ package com.kakum.lodge;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.Set;
@@ -27,13 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
-@AutoConfigureMockMvc
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
-class BookCabinApiTest {
-
-    @Autowired
-    private MockMvc mockMvc;
+class BookCabinApiTest extends ApiTestSupport {
 
     private static final String BODY = """
             {"checkIn":"2027-01-08","checkOut":"2027-01-11","guests":5,
@@ -65,6 +54,8 @@ class BookCabinApiTest {
     private static final String KEY_TYPE_MISMATCH = "f7777777-7777-4777-8777-777777777777";
     private static final String KEY_SYMMETRIC = "f8888888-8888-4888-8888-888888888888";
     private static final String KEY_BEFORE = "f9999999-9999-4999-8999-999999999999";
+    private static final String KEY_PHONE = "fa111111-1111-4111-8111-111111111111";
+    private static final String KEY_GUEST_NAME = "fb111111-1111-4111-8111-111111111111";
 
     @Test
     void createsABookingForACabin() throws Exception {
@@ -208,6 +199,7 @@ class BookCabinApiTest {
         mockMvc.perform(post("/api/cabins/3/bookings")
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid Idempotency-Key header"))
                 .andExpect(jsonPath("$.fields['Idempotency-Key']").exists());
     }
 
@@ -323,6 +315,26 @@ class BookCabinApiTest {
                 .andExpect(jsonPath("$.fields.guests").exists())
                 .andExpect(jsonPath("$.fields.guestName").exists())
                 .andExpect(jsonPath("$.fields.phone").exists());
+    }
+
+    @Test
+    void rejectsAnInvalidPhoneNumber() throws Exception {
+        mockMvc.perform(post("/api/cabins/3/bookings")
+                        .header("Idempotency-Key", KEY_PHONE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY.replace("0277001122", "call-me-maybe")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields.phone").exists());
+    }
+
+    @Test
+    void rejectsAnOverlongGuestName() throws Exception {
+        mockMvc.perform(post("/api/cabins/3/bookings")
+                        .header("Idempotency-Key", KEY_GUEST_NAME)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY.replace("Nana Asante", "N".repeat(101))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields.guestName").exists());
     }
 
     @Test
@@ -541,6 +553,17 @@ class BookCabinApiTest {
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.error").value("Not Found"))
                 .andExpect(jsonPath("$.message").value("Resource not found"))
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.fields").isMap());
+    }
+
+    @Test
+    void unexpectedErrorUsesApiErrorShape() throws Exception {
+        mockMvc.perform(get("/test/unexpected-error"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.status").value(500))
+                .andExpect(jsonPath("$.error").value("Internal Server Error"))
+                .andExpect(jsonPath("$.message").value("Internal server error"))
                 .andExpect(jsonPath("$.timestamp").exists())
                 .andExpect(jsonPath("$.fields").isMap());
     }

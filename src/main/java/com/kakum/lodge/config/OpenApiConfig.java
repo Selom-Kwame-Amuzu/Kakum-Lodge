@@ -35,7 +35,8 @@ public class OpenApiConfig {
                         booking id and body) without creating a duplicate booking. Reusing a key with a
                         different request returns 409 Conflict, and replaying a key whose booking has
                         since been deleted also returns 409 Conflict. A stay or quote may cover at most
-                        90 nights.
+                        the configured maximum number of nights (90 by default, set via
+                        booking.max-stay-nights).
 
                         Booking history is append-only and readable at GET /api/bookings/{id}/history.
                         """));
@@ -55,6 +56,7 @@ public class OpenApiConfig {
             for (PathItem pathItem : openApi.getPaths().values()) {
                 for (Operation operation : pathItem.readOperations()) {
                     addErrorResponse(operation, "405", "Method not allowed");
+                    addErrorResponse(operation, "406", "Not acceptable");
                     if (operation.getRequestBody() != null) {
                         addErrorResponse(operation, "415", "Unsupported media type");
                     }

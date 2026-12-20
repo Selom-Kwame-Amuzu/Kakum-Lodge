@@ -33,7 +33,8 @@ public class CabinBookingController {
             description = """
                     Creates a booking for the given cabin when the requested dates do not overlap an
                     existing booking for that cabin. Dates use half-open intervals [checkIn, checkOut),
-                    so back-to-back stays are allowed. A stay may cover at most 90 nights.
+                    so back-to-back stays are allowed. A stay may cover at most 90 nights by default
+                    (configurable via booking.max-stay-nights).
 
                     The Idempotency-Key header is required and must be a canonical UUID
                     (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Retrying the same request with the same key
@@ -51,7 +52,7 @@ public class CabinBookingController {
                             schema = @Schema(type = "string", example = "/api/bookings/3")),
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = BookingResponse.class))),
             @ApiResponse(responseCode = "400",
-                    description = "Invalid input, missing/blank Idempotency-Key, non-UUID Idempotency-Key, invalid date range, stay longer than 90 nights, or guest count exceeds cabin capacity",
+                    description = "Invalid input, missing/blank Idempotency-Key, non-UUID Idempotency-Key, invalid date range, stay longer than the configured maximum (90 nights by default), or guest count exceeds cabin capacity",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404",
                     description = "Cabin not found",
@@ -74,6 +75,8 @@ public class CabinBookingController {
                     required = true, example = "b0f1c2d3-4e5f-4a7b-8c9d-0e1f2a3b4c5d",
                     schema = @Schema(type = "string", format = "uuid",
                             pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+            // Bound as optional so a missing header reaches BookingService and returns
+            // the standard 400 ApiError with fields["Idempotency-Key"].
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody CreateBookingRequest request) {
         BookingResponse created = service.book(cabinId, idempotencyKey, request);

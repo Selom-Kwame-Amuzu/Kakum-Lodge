@@ -1,23 +1,12 @@
 package com.kakum.lodge;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
-@AutoConfigureMockMvc
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
-class CabinQuoteApiTest {
-
-    @Autowired
-    private MockMvc mockMvc;
+class CabinQuoteApiTest extends ApiTestSupport {
 
     @Test
     void returnsPriceQuoteWithoutCreatingABooking() throws Exception {
@@ -61,7 +50,10 @@ class CabinQuoteApiTest {
                         .param("from", "2027-01-08")
                         .param("to", "2027-01-11"))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.status").value(404));
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.error").value("Not Found"))
+                .andExpect(jsonPath("$.message").exists())
+                .andExpect(jsonPath("$.fields").isMap());
     }
 
     @Test

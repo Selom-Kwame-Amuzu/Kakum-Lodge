@@ -1,9 +1,9 @@
 package com.kakum.lodge.repository;
 
+import com.kakum.lodge.config.SeedProperties;
 import com.kakum.lodge.model.Cabin;
 import org.springframework.stereotype.Repository;
 
-import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -16,11 +16,28 @@ public class CabinRepository {
 
     private final Map<Long, Cabin> store = new ConcurrentHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
+    private final SeedProperties seedProperties;
 
-    public CabinRepository() {
-        save(new Cabin(null, "Canopy", 2, new BigDecimal("650.00")));
-        save(new Cabin(null, "Riverside", 4, new BigDecimal("900.00")));
-        save(new Cabin(null, "Forest Family", 6, new BigDecimal("1200.00")));
+    public CabinRepository(SeedProperties seedProperties) {
+        this.seedProperties = seedProperties;
+        seed();
+    }
+
+    private void seed() {
+        for (SeedProperties.CabinSeed cabin : seedProperties.getCabins()) {
+            save(Cabin.unsaved(cabin.getName(), cabin.getSleeps(), cabin.getNightlyRate()));
+        }
+    }
+
+    /**
+     * Restores the store to the configured seed data with fresh identifiers.
+     * Used by tests so each case starts from the same state without rebuilding
+     * the Spring context.
+     */
+    public synchronized void resetToSeed() {
+        store.clear();
+        sequence.set(0);
+        seed();
     }
 
     public List<Cabin> findAll() {
@@ -31,12 +48,12 @@ public class CabinRepository {
 
     public boolean existsById(Long id) { return store.containsKey(id); }
 
-    public Cabin save(Cabin c) {
+    public synchronized Cabin save(Cabin c) {
         Long id = c.getId() != null ? c.getId() : sequence.incrementAndGet();
         Cabin saved = new Cabin(id, c.getName(), c.getSleeps(), c.getNightlyRate());
         store.put(id, saved);
         return saved;
     }
 
-    public void deleteById(Long id) { store.remove(id); }
+    public synchronized void deleteById(Long id) { store.remove(id); }
 }

@@ -1,25 +1,19 @@
 package com.kakum.lodge;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.web.servlet.MockMvc;
 
 import static org.hamcrest.Matchers.endsWith;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 // The current contract for bookings. These tests must stay green.
-@SpringBootTest
-@AutoConfigureMockMvc
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
-class BookingApiTest {
-
-    @Autowired
-    private MockMvc mockMvc;
+class BookingApiTest extends ApiTestSupport {
 
     private static final String BODY = """
             {"cabinId":3,"checkIn":"2027-01-08","checkOut":"2027-01-11","guests":5,
@@ -38,7 +32,7 @@ class BookingApiTest {
         mockMvc.perform(get("/api/bookings").param("cabinId", "2"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].guestName").value("Efua Sarpong"));
+                .andExpect(jsonPath("$[0].guestName").value("Test Guest One"));
     }
 
     @Test
@@ -54,7 +48,7 @@ class BookingApiTest {
     void getsABooking() throws Exception {
         mockMvc.perform(get("/api/bookings/1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.guestName").value("Efua Sarpong"));
+                .andExpect(jsonPath("$.guestName").value("Test Guest One"));
     }
 
     @Test
@@ -91,6 +85,16 @@ class BookingApiTest {
                         .content("{\"cabinId\":3,\"guests\":0,\"guestName\":\"\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fields.checkIn").exists())
-                .andExpect(jsonPath("$.fields.guests").exists());
+                .andExpect(jsonPath("$.fields.guests").exists())
+                .andExpect(jsonPath("$.fields.guestName").exists())
+                .andExpect(jsonPath("$.fields.phone").exists());
+    }
+
+    @Test
+    void rejectsAnInvalidPhoneNumber() throws Exception {
+        mockMvc.perform(post("/api/bookings").contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY.replace("0277001122", "call-me-maybe")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields.phone").exists());
     }
 }

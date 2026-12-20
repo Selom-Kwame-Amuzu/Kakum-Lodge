@@ -21,7 +21,7 @@ public class CabinService {
     public CabinResponse get(Long id) { return toResponse(find(id)); }
 
     public CabinResponse create(CabinRequest r) {
-        return toResponse(cabins.save(new Cabin(null, r.name(), r.sleeps(), r.nightlyRate())));
+        return toResponse(cabins.save(Cabin.unsaved(r.name(), r.sleeps(), r.nightlyRate())));
     }
 
     public CabinResponse update(Long id, CabinRequest r) {

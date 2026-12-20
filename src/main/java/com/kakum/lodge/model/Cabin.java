@@ -15,6 +15,13 @@ public class Cabin {
         this.nightlyRate = nightlyRate;
     }
 
+    /**
+     * Creates a cabin that has not been assigned an identifier yet.
+     */
+    public static Cabin unsaved(String name, int sleeps, BigDecimal nightlyRate) {
+        return new Cabin(null, name, sleeps, nightlyRate);
+    }
+
     public Long getId() { return id; }
     public String getName() { return name; }
     public int getSleeps() { return sleeps; }

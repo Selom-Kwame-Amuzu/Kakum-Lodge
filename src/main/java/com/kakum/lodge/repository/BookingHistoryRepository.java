@@ -14,7 +14,11 @@ public class BookingHistoryRepository {
     private final List<BookingHistoryEvent> events = new CopyOnWriteArrayList<>();
     private final AtomicLong sequence = new AtomicLong();
 
-    public BookingHistoryEvent append(BookingHistoryEvent event) {
+    /**
+     * Assigns the next event id and appends the event in one synchronized step so
+     * ids stay in append order even when bookings mutate concurrently.
+     */
+    public synchronized BookingHistoryEvent append(BookingHistoryEvent event) {
         long id = sequence.incrementAndGet();
         BookingHistoryEvent saved = new BookingHistoryEvent(id, event.bookingId(), event.type(),
                 event.occurredAt(), event.booking(), event.priceQuote());
@@ -33,5 +37,13 @@ public class BookingHistoryRepository {
         return events.stream()
                 .sorted(Comparator.comparing(BookingHistoryEvent::id))
                 .toList();
+    }
+
+    /**
+     * Clears all events and restarts event ids at 1. Used by tests between cases.
+     */
+    public synchronized void clear() {
+        events.clear();
+        sequence.set(0);
     }
 }

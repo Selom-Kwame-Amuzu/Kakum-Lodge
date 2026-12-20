@@ -14,15 +14,18 @@ import java.util.List;
 @Service
 public class FlatRateBookingPricing implements BookingPricing {
 
+    private final StayValidator stayValidator;
+
+    public FlatRateBookingPricing(StayValidator stayValidator) {
+        this.stayValidator = stayValidator;
+    }
+
     @Override
     public PriceQuote quote(Cabin cabin, LocalDate checkIn, LocalDate checkOut) {
+        // Validate before computing nights so null dates are reported as a 400
+        // with field detail rather than surfacing as a NullPointerException.
+        stayValidator.validateStay(checkIn, checkOut, "checkIn", "checkOut");
         long nights = ChronoUnit.DAYS.between(checkIn, checkOut);
-        if (nights <= 0) {
-            throw new IllegalArgumentException("Check-out must be after check-in");
-        }
-        if (nights > MAX_STAY_NIGHTS) {
-            throw new IllegalArgumentException("Stay must be at most " + MAX_STAY_NIGHTS + " nights");
-        }
         BigDecimal rate = cabin.getNightlyRate();
         List<NightlyRate> breakdown = new ArrayList<>((int) nights);
         BigDecimal total = BigDecimal.ZERO;

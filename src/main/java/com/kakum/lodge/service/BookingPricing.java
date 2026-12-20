@@ -8,11 +8,10 @@ import java.time.LocalDate;
 public interface BookingPricing {
 
     /**
-     * Maximum number of nights a single stay or price quote may cover.
-     * Keeps pricing work bounded and prevents a request from allocating an
-     * arbitrarily large nightly breakdown.
+     * Prices a stay over the half-open range {@code [checkIn, checkOut)}.
+     * Implementations validate dates through {@link StayValidator}, so invalid
+     * ranges or stays beyond the configured maximum raise a domain
+     * {@code BadRequestException} with field-level detail.
      */
-    int MAX_STAY_NIGHTS = 90;
-
     PriceQuote quote(Cabin cabin, LocalDate checkIn, LocalDate checkOut);
 }

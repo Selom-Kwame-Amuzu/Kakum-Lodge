@@ -1,7 +1,7 @@
 package com.kakum.lodge.controller;
 
 import com.kakum.lodge.dto.PriceQuoteResponse;
-import com.kakum.lodge.service.BookingService;
+import com.kakum.lodge.service.QuoteService;
 import com.kakum.lodge.web.GlobalExceptionHandler;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -19,23 +19,23 @@ import java.time.LocalDate;
 @RequestMapping("/api/cabins/{cabinId}/quote")
 public class CabinQuoteController {
 
-    private final BookingService service;
+    private final QuoteService service;
 
-    public CabinQuoteController(BookingService service) { this.service = service; }
+    public CabinQuoteController(QuoteService service) { this.service = service; }
 
     @Operation(
             summary = "Quote the price of a cabin stay",
             description = """
                     Calculates the total price and per-night breakdown for a stay at the given cabin
-                    over the half-open date range [from, to). A quote may cover at most 90 nights.
-                    No booking is created and availability is not checked. Pricing uses the same
-                    BookingPricing rules as booking creation, so seasonal rates will be reflected here
-                    automatically once implemented.
+                    over the half-open date range [from, to). A quote may cover at most 90 nights by
+                    default (configurable via booking.max-stay-nights). No booking is created and
+                    availability is not checked. Pricing uses the same BookingPricing rules as booking
+                    creation, so seasonal rates will be reflected here automatically once implemented.
                     """)
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Price quote calculated",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = PriceQuoteResponse.class))),
-            @ApiResponse(responseCode = "400", description = "Missing or invalid from/to dates, non-numeric cabin id, to is not after from, or the range is longer than 90 nights",
+            @ApiResponse(responseCode = "400", description = "Missing or invalid from/to dates, non-numeric cabin id, to is not after from, or the range is longer than the configured maximum stay (90 nights by default)",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404", description = "Cabin not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))

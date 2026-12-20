@@ -4,6 +4,8 @@ import com.kakum.lodge.exception.BadRequestException;
 import com.kakum.lodge.exception.ConflictException;
 import com.kakum.lodge.exception.NotFoundException;
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -28,7 +30,9 @@ import java.util.Set;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    @Schema(description = "Standard error response returned by every error path, including framework errors (405, 415, unknown route 404)")
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @Schema(description = "Standard error response returned by every error path, including framework errors (405, 406, 415, unknown route 404) and unexpected 500 errors")
     public record ApiError(
             @Schema(description = "Time the error occurred", example = "2026-12-20T12:00:00Z") Instant timestamp,
             @Schema(description = "HTTP status code", example = "409") int status,
@@ -109,6 +113,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
     public ResponseEntity<ApiError> notAcceptable(HttpMediaTypeNotAcceptableException ex) {
         return build(HttpStatus.NOT_ACCEPTABLE, "Not acceptable", Map.of());
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiError> unexpected(Exception ex) {
+        log.error("Unhandled exception while processing request", ex);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error", Map.of());
     }
 
     private ResponseEntity<ApiError> build(HttpStatus status, String message, Map<String, String> fields) {

@@ -62,8 +62,8 @@ public class CabinController {
     @PostMapping
     public ResponseEntity<CabinResponse> create(@Valid @RequestBody CabinRequest request) {
         CabinResponse created = service.create(request);
-        URI location = ServletUriComponentsBuilder.fromCurrentRequest()
-                .path("/{id}").buildAndExpand(created.id()).toUri();
+        URI location = ServletUriComponentsBuilder.fromCurrentContextPath()
+                .path("/api/cabins/{id}").buildAndExpand(created.id()).toUri();
         return ResponseEntity.created(location).body(created);
     }
 
