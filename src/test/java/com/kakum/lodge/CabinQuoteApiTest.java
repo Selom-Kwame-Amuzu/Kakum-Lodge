@@ -92,4 +92,27 @@ class CabinQuoteApiTest {
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.fields.from").exists());
     }
+
+    @Test
+    void refusesARangeLongerThanNinetyNights() throws Exception {
+        // 2027-01-01 to 2027-04-02 is 91 nights.
+        mockMvc.perform(get("/api/cabins/3/quote")
+                        .param("from", "2027-01-01")
+                        .param("to", "2027-04-02"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fields.to").exists());
+    }
+
+    @Test
+    void acceptsARangeOfExactlyNinetyNights() throws Exception {
+        // 2027-01-01 to 2027-04-01 is exactly 90 nights.
+        mockMvc.perform(get("/api/cabins/3/quote")
+                        .param("from", "2027-01-01")
+                        .param("to", "2027-04-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nights").value(90))
+                .andExpect(jsonPath("$.nightlyRates.length()").value(90))
+                .andExpect(jsonPath("$.total").value(108000.00));
+    }
 }

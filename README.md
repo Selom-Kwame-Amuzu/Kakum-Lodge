@@ -36,11 +36,18 @@ The API description is at `http://localhost:8080/swagger-ui.html`.
 | POST | `/api/bookings` | Make a booking |
 | PUT | `/api/bookings/{id}` | Change a booking |
 | DELETE | `/api/bookings/{id}` | Cancel a booking |
-| POST | `/api/cabins/{cabinId}/bookings` | Book a cabin reliably (requires `Idempotency-Key`) |
-| GET | `/api/cabins/{cabinId}/quote` | Quote the price of a stay (`?from=&to=`) |
+| GET | `/api/bookings/{id}/history` | Read the append-only audit history of a booking |
+| POST | `/api/cabins/{cabinId}/bookings` | Book a cabin reliably (requires a UUID `Idempotency-Key`) |
+| GET | `/api/cabins/{cabinId}/quote` | Quote the price of a stay (`?from=&to=`, max 90 nights) |
 
 The front desk depends on these endpoints, and the existing tests describe how they
 behave today. Both must still hold when you are done.
+
+## Documents
+
+- `API_DESIGN.md` — resource model, URIs, status codes, and exact retry behaviour
+- `DESIGN_RATIONALE.md` — why the retry-safety mechanism, status codes, and seasonal-pricing seam
+- `TEST_NOTE.md` — what the tests cover, what they do not, and the baseline caveat
 
 ## What to hand in
 

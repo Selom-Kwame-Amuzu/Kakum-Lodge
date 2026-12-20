@@ -41,6 +41,8 @@ public class CabinController {
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Cabin found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = CabinResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Cabin id is not a number",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404", description = "Cabin not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
     })
@@ -69,7 +71,7 @@ public class CabinController {
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Cabin updated",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = CabinResponse.class))),
-            @ApiResponse(responseCode = "400", description = "Invalid cabin input",
+            @ApiResponse(responseCode = "400", description = "Invalid cabin input or non-numeric cabin id",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404", description = "Cabin not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
@@ -83,6 +85,8 @@ public class CabinController {
     @Operation(summary = "Delete a cabin")
     @ApiResponses({
             @ApiResponse(responseCode = "204", description = "Cabin deleted"),
+            @ApiResponse(responseCode = "400", description = "Cabin id is not a number",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404", description = "Cabin not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
     })

@@ -1,5 +1,6 @@
 package com.kakum.lodge.service;
 
+import com.kakum.lodge.dto.BookingHistoryResponse;
 import com.kakum.lodge.dto.BookingRequest;
 import com.kakum.lodge.dto.BookingResponse;
 import com.kakum.lodge.dto.CreateBookingRequest;
@@ -19,28 +20,34 @@ import com.kakum.lodge.repository.BookingHistoryRepository;
 import com.kakum.lodge.repository.BookingRepository;
 import com.kakum.lodge.repository.CabinRepository;
 import com.kakum.lodge.repository.IdempotencyRepository;
+import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.UUID;
 
 @Service
 public class BookingService {
 
-    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
+    /**
+     * Fixed-size lock stripes bound memory use regardless of how many distinct
+     * idempotency keys or cabin ids have ever been seen.
+     */
+    private static final int LOCK_STRIPES = 64;
 
     private final BookingRepository bookings;
     private final CabinRepository cabins;
     private final IdempotencyRepository idempotency;
     private final BookingHistoryRepository history;
     private final BookingPricing pricing;
-    private final ConcurrentHashMap<Long, Object> cabinLocks = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Object> keyLocks = new ConcurrentHashMap<>();
+    private final Object[] keyLocks = new Object[LOCK_STRIPES];
+    private final Object[] cabinLocks = new Object[LOCK_STRIPES];
 
     public BookingService(BookingRepository bookings, CabinRepository cabins,
                           IdempotencyRepository idempotency, BookingHistoryRepository history,
@@ -50,6 +57,23 @@ public class BookingService {
         this.idempotency = idempotency;
         this.history = history;
         this.pricing = pricing;
+        for (int i = 0; i < LOCK_STRIPES; i++) {
+            keyLocks[i] = new Object();
+            cabinLocks[i] = new Object();
+        }
+    }
+
+    /**
+     * Records a CREATED event for the bookings that were seeded at startup so
+     * that the seeded stays are reconstructable through the history endpoint too.
+     */
+    @PostConstruct
+    void backfillSeedHistory() {
+        for (Booking booking : bookings.findAll()) {
+            if (history.findByBookingId(booking.getId()).isEmpty()) {
+                recordHistory(booking, BookingEventType.CREATED);
+            }
+        }
     }
 
     public List<BookingResponse> list(Long cabinId) {
@@ -64,63 +88,103 @@ public class BookingService {
             checkRequest(r);
             Booking saved = bookings.save(new Booking(null, r.cabinId(), r.checkIn(), r.checkOut(),
                     r.guests(), r.guestName(), r.phone()));
-            recordHistory(saved, BookingEventType.CREATED);
+            try {
+                recordHistory(saved, BookingEventType.CREATED);
+            } catch (RuntimeException ex) {
+                bookings.deleteById(saved.getId());
+                throw ex;
+            }
             return toResponse(saved);
         }
     }
 
     public BookingResponse update(Long id, BookingRequest r) {
-        Booking existing = find(id);
-        Long oldCabinId = existing.getCabinId();
-        Long newCabinId = r.cabinId();
-        if (oldCabinId.equals(newCabinId)) {
-            synchronized (cabinLock(newCabinId)) {
-                return doUpdate(id, r);
-            }
-        }
-        Long first = Long.compare(oldCabinId, newCabinId) <= 0 ? oldCabinId : newCabinId;
-        Long second = Long.compare(oldCabinId, newCabinId) <= 0 ? newCabinId : oldCabinId;
-        synchronized (cabinLock(first)) {
-            synchronized (cabinLock(second)) {
-                return doUpdate(id, r);
+        while (true) {
+            Booking existing = find(id);
+            Long oldCabinId = existing.getCabinId();
+            Object[] locks = cabinLocksFor(oldCabinId, r.cabinId());
+            synchronized (locks[0]) {
+                if (locks.length == 1) {
+                    Booking current = bookings.findById(id).orElse(null);
+                    if (current == null) {
+                        throw new NotFoundException("Booking " + id + " not found");
+                    }
+                    if (!current.getCabinId().equals(oldCabinId)) {
+                        continue; // The booking moved before we held its lock; re-read and retry.
+                    }
+                    return doUpdate(id, r, current);
+                }
+                synchronized (locks[1]) {
+                    Booking current = bookings.findById(id).orElse(null);
+                    if (current == null) {
+                        throw new NotFoundException("Booking " + id + " not found");
+                    }
+                    if (!current.getCabinId().equals(oldCabinId)) {
+                        continue;
+                    }
+                    return doUpdate(id, r, current);
+                }
             }
         }
     }
 
-    private BookingResponse doUpdate(Long id, BookingRequest r) {
-        find(id);
+    private BookingResponse doUpdate(Long id, BookingRequest r, Booking previous) {
         checkRequest(r);
         Booking saved = bookings.save(new Booking(id, r.cabinId(), r.checkIn(), r.checkOut(),
                 r.guests(), r.guestName(), r.phone()));
-        recordHistory(saved, BookingEventType.UPDATED);
+        try {
+            recordHistory(saved, BookingEventType.UPDATED);
+        } catch (RuntimeException ex) {
+            bookings.save(previous);
+            throw ex;
+        }
         return toResponse(saved);
     }
 
     public void delete(Long id) {
-        Booking existing = find(id);
-        synchronized (cabinLock(existing.getCabinId())) {
-            Booking current = find(id);
-            bookings.deleteById(id);
-            recordHistory(current, BookingEventType.DELETED);
+        while (true) {
+            Booking existing = find(id);
+            Long cabinId = existing.getCabinId();
+            synchronized (cabinLock(cabinId)) {
+                Booking current = bookings.findById(id).orElse(null);
+                if (current == null) {
+                    throw new NotFoundException("Booking " + id + " not found");
+                }
+                if (!current.getCabinId().equals(cabinId)) {
+                    continue; // The booking moved before we held its lock; re-read and retry.
+                }
+                bookings.deleteById(id);
+                try {
+                    recordHistory(current, BookingEventType.DELETED);
+                } catch (RuntimeException ex) {
+                    bookings.save(current);
+                    throw ex;
+                }
+                return;
+            }
         }
     }
 
     /**
      * Retry-safe booking creation for the guest-facing endpoint.
-     * Idempotency lookup and completion plus overlap detection and insert run
-     * atomically in the service layer, never in the controller.
+     * Idempotency lookup and completion, overlap detection, insert, and history
+     * appends run inside one critical section in the service layer, never in the
+     * controller. Writes are rolled back if history/idempotency persistence fails.
      */
     public BookingResponse book(Long cabinId, String idempotencyKey, CreateBookingRequest r) {
-        validateIdempotencyKey(idempotencyKey);
+        String key = validateAndNormalizeIdempotencyKey(idempotencyKey);
         RequestFingerprint fingerprint = new RequestFingerprint(cabinId, r.checkIn(), r.checkOut(),
                 r.guests(), r.guestName(), r.phone());
 
-        synchronized (keyLock(idempotencyKey)) {
-            Optional<IdempotencyRecord> existing = idempotency.find(idempotencyKey);
+        synchronized (keyLock(key)) {
+            Optional<IdempotencyRecord> existing = idempotency.find(key);
             if (existing.isPresent()) {
                 IdempotencyRecord record = existing.get();
                 if (!record.fingerprint().equals(fingerprint)) {
                     throw new ConflictException("Idempotency-Key has already been used with a different request");
+                }
+                if (bookings.findById(record.booking().getId()).isEmpty()) {
+                    throw new ConflictException("The booking created by this Idempotency-Key no longer exists");
                 }
                 return toResponse(record.booking());
             }
@@ -128,10 +192,7 @@ public class BookingService {
             synchronized (cabinLock(cabinId)) {
                 Cabin cabin = cabins.findById(cabinId)
                         .orElseThrow(() -> new NotFoundException("Cabin " + cabinId + " not found"));
-                if (!r.checkOut().isAfter(r.checkIn())) {
-                    throw new BadRequestException("Check-out must be after check-in",
-                            Map.of("checkOut", "must be after check-in"));
-                }
+                validateStay(r.checkIn(), r.checkOut(), "checkOut");
                 if (r.guests() > cabin.getSleeps()) {
                     throw new BadRequestException("Guests exceed cabin capacity",
                             Map.of("guests", "must not exceed " + cabin.getSleeps()));
@@ -140,13 +201,37 @@ public class BookingService {
                     throw new ConflictException("Cabin " + cabinId + " is already booked for the requested dates");
                 }
 
+                // Price the stay before any write so a pricing failure cannot leave
+                // a persisted booking behind.
+                PriceQuote quote = pricing.quote(cabin, r.checkIn(), r.checkOut());
+
                 Booking saved = bookings.save(new Booking(null, cabinId, r.checkIn(), r.checkOut(),
                         r.guests(), r.guestName(), r.phone()));
-                recordHistory(saved, BookingEventType.CREATED);
-                idempotency.save(idempotencyKey, new IdempotencyRecord(fingerprint, saved));
+                try {
+                    idempotency.save(key, new IdempotencyRecord(fingerprint, saved));
+                    recordHistory(saved, BookingEventType.CREATED, quote);
+                } catch (RuntimeException ex) {
+                    // Roll back both writes so a failure after save never leaves a
+                    // booking without its idempotency record and history event.
+                    idempotency.delete(key);
+                    bookings.deleteById(saved.getId());
+                    throw ex;
+                }
                 return toResponse(saved);
             }
         }
+    }
+
+    /**
+     * Exposes the append-only history for a booking, including deleted bookings
+     * whose history must survive the hard delete of the current booking row.
+     */
+    public List<BookingHistoryResponse> history(Long bookingId) {
+        List<BookingHistoryEvent> events = history.findByBookingId(bookingId);
+        if (events.isEmpty() && bookings.findById(bookingId).isEmpty()) {
+            throw new NotFoundException("Booking " + bookingId + " not found");
+        }
+        return events.stream().map(BookingService::toHistoryResponse).toList();
     }
 
     /**
@@ -166,10 +251,7 @@ public class BookingService {
         if (!fields.isEmpty()) {
             throw new BadRequestException("Invalid quote request", fields);
         }
-        if (!to.isAfter(from)) {
-            throw new BadRequestException("Check-out must be after check-in",
-                    Map.of("to", "must be after from"));
-        }
+        validateStay(from, to, "to");
         PriceQuote quote = pricing.quote(cabin, from, to);
         List<NightlyRateResponse> rates = quote.nightlyRates().stream()
                 .map(n -> new NightlyRateResponse(n.date(), n.rate()))
@@ -177,14 +259,31 @@ public class BookingService {
         return new PriceQuoteResponse(cabin.getId(), from, to, quote.nights(), quote.total(), rates);
     }
 
-    private void validateIdempotencyKey(String key) {
+    private String validateAndNormalizeIdempotencyKey(String key) {
         if (key == null || key.isBlank()) {
             throw new BadRequestException("Invalid Idempotency-Key header",
                     Map.of("Idempotency-Key", "must not be blank"));
         }
-        if (key.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+        try {
+            UUID uuid = UUID.fromString(key);
+            if (!uuid.toString().equalsIgnoreCase(key)) {
+                throw new IllegalArgumentException("not a canonical UUID");
+            }
+            return uuid.toString();
+        } catch (IllegalArgumentException ex) {
             throw new BadRequestException("Invalid Idempotency-Key header",
-                    Map.of("Idempotency-Key", "must be at most " + MAX_IDEMPOTENCY_KEY_LENGTH + " characters"));
+                    Map.of("Idempotency-Key", "must be a valid UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)"));
+        }
+    }
+
+    private void validateStay(LocalDate checkIn, LocalDate checkOut, String checkOutField) {
+        if (!checkOut.isAfter(checkIn)) {
+            throw new BadRequestException("Check-out must be after check-in",
+                    Map.of(checkOutField, "must be after check-in"));
+        }
+        if (ChronoUnit.DAYS.between(checkIn, checkOut) > BookingPricing.MAX_STAY_NIGHTS) {
+            throw new BadRequestException("Stay exceeds the maximum length",
+                    Map.of(checkOutField, "stay must be at most " + BookingPricing.MAX_STAY_NIGHTS + " nights"));
         }
     }
 
@@ -203,24 +302,66 @@ public class BookingService {
     }
 
     private Object cabinLock(Long cabinId) {
-        return cabinLocks.computeIfAbsent(cabinId, id -> new Object());
+        return cabinLocks[stripeIndex(cabinId)];
     }
 
     private Object keyLock(String key) {
-        return keyLocks.computeIfAbsent(key, k -> new Object());
+        return keyLocks[Math.floorMod(key.hashCode(), LOCK_STRIPES)];
+    }
+
+    private Object[] cabinLocksFor(Long first, Long second) {
+        int i = stripeIndex(first);
+        int j = stripeIndex(second);
+        if (i == j) {
+            return new Object[]{cabinLocks[i]};
+        }
+        return i < j ? new Object[]{cabinLocks[i], cabinLocks[j]}
+                : new Object[]{cabinLocks[j], cabinLocks[i]};
+    }
+
+    private static int stripeIndex(long value) {
+        return (int) Math.floorMod(value, (long) LOCK_STRIPES);
     }
 
     private void recordHistory(Booking booking, BookingEventType type) {
-        PriceQuote quote = null;
-        Optional<Cabin> cabin = cabins.findById(booking.getCabinId());
-        if (cabin.isPresent() && booking.getCheckOut().isAfter(booking.getCheckIn())) {
-            quote = pricing.quote(cabin.get(), booking.getCheckIn(), booking.getCheckOut());
-        }
+        recordHistory(booking, type, snapshotQuote(booking));
+    }
+
+    private void recordHistory(Booking booking, BookingEventType type, PriceQuote quote) {
         history.append(new BookingHistoryEvent(null, booking.getId(), type, Instant.now(), booking, quote));
+    }
+
+    private PriceQuote snapshotQuote(Booking booking) {
+        Optional<Cabin> cabin = cabins.findById(booking.getCabinId());
+        if (cabin.isEmpty() || !booking.getCheckOut().isAfter(booking.getCheckIn())) {
+            return null;
+        }
+        long nights = ChronoUnit.DAYS.between(booking.getCheckIn(), booking.getCheckOut());
+        if (nights > BookingPricing.MAX_STAY_NIGHTS) {
+            // Legacy endpoints intentionally accept long stays; skip the snapshot
+            // rather than materialising an unbounded nightly breakdown.
+            return null;
+        }
+        return pricing.quote(cabin.get(), booking.getCheckIn(), booking.getCheckOut());
     }
 
     static BookingResponse toResponse(Booking b) {
         return new BookingResponse(b.getId(), b.getCabinId(), b.getCheckIn(), b.getCheckOut(),
                 b.getGuests(), b.getGuestName(), b.getPhone());
+    }
+
+    static BookingHistoryResponse toHistoryResponse(BookingHistoryEvent event) {
+        Booking b = event.booking();
+        PriceQuoteResponse quote = null;
+        if (event.priceQuote() != null) {
+            PriceQuote q = event.priceQuote();
+            List<NightlyRateResponse> rates = q.nightlyRates().stream()
+                    .map(n -> new NightlyRateResponse(n.date(), n.rate()))
+                    .toList();
+            quote = new PriceQuoteResponse(b.getCabinId(), b.getCheckIn(), b.getCheckOut(),
+                    q.nights(), q.total(), rates);
+        }
+        return new BookingHistoryResponse(event.id(), event.bookingId(), event.type(),
+                event.occurredAt(), toResponse(b), quote);
     }
 }

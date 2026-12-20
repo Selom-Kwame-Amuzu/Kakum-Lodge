@@ -27,14 +27,15 @@ public class CabinQuoteController {
             summary = "Quote the price of a cabin stay",
             description = """
                     Calculates the total price and per-night breakdown for a stay at the given cabin
-                    over the half-open date range [from, to). No booking is created and availability is
-                    not checked. Pricing uses the same BookingPricing rules as booking creation, so
-                    seasonal rates will be reflected here automatically once implemented.
+                    over the half-open date range [from, to). A quote may cover at most 90 nights.
+                    No booking is created and availability is not checked. Pricing uses the same
+                    BookingPricing rules as booking creation, so seasonal rates will be reflected here
+                    automatically once implemented.
                     """)
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Price quote calculated",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = PriceQuoteResponse.class))),
-            @ApiResponse(responseCode = "400", description = "Missing or invalid from/to dates, or to is not after from",
+            @ApiResponse(responseCode = "400", description = "Missing or invalid from/to dates, non-numeric cabin id, to is not after from, or the range is longer than 90 nights",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404", description = "Cabin not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))

@@ -19,4 +19,8 @@ public class IdempotencyRepository {
     public void save(String key, IdempotencyRecord record) {
         store.put(key, record);
     }
+
+    public void delete(String key) {
+        store.remove(key);
+    }
 }

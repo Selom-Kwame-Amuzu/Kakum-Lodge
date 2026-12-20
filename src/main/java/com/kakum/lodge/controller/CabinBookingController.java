@@ -33,35 +33,47 @@ public class CabinBookingController {
             description = """
                     Creates a booking for the given cabin when the requested dates do not overlap an
                     existing booking for that cabin. Dates use half-open intervals [checkIn, checkOut),
-                    so back-to-back stays are allowed.
+                    so back-to-back stays are allowed. A stay may cover at most 90 nights.
 
-                    The Idempotency-Key header is required. Retrying the same request with the same key
-                    and identical payload (including cabinId) replays the original 201 response with the
-                    same booking id and Location, without creating a duplicate. Reusing a key with a
-                    different request returns 409 Conflict. A failed attempt does not consume the key, so
-                    a retry is evaluated again.
+                    The Idempotency-Key header is required and must be a canonical UUID
+                    (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Retrying the same request with the same key
+                    and identical raw payload (including cabinId) replays the original 201 response with
+                    the same booking id and body, without creating a duplicate. Reusing a key with a
+                    different request returns 409 Conflict. If the booking created by that key has since
+                    been deleted, replaying the key returns 409 Conflict instead of a 201 pointing at a
+                    missing resource. A failed attempt stores no idempotency record, so the same key can
+                    be retried and re-evaluated.
                     """)
     @ApiResponses({
             @ApiResponse(responseCode = "201",
                     description = "Booking created, or original response replayed for an identical retry",
-                    headers = @Header(name = "Location", description = "Canonical URI of the booking (/api/bookings/{id})"),
+                    headers = @Header(name = "Location", description = "Canonical URI of the booking (/api/bookings/{id})",
+                            schema = @Schema(type = "string", example = "/api/bookings/3")),
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = BookingResponse.class))),
             @ApiResponse(responseCode = "400",
-                    description = "Invalid input or missing/blank/overlong Idempotency-Key, invalid date range, or guest count exceeds cabin capacity",
+                    description = "Invalid input, missing/blank Idempotency-Key, non-UUID Idempotency-Key, invalid date range, stay longer than 90 nights, or guest count exceeds cabin capacity",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404",
                     description = "Cabin not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
+            @ApiResponse(responseCode = "405",
+                    description = "Method not allowed",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "409",
-                    description = "Requested dates overlap an existing booking for the cabin, or Idempotency-Key was already used with a different request",
+                    description = "Requested dates overlap an existing booking for the cabin, Idempotency-Key was already used with a different request, or the booking created by that key has since been deleted",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
+            @ApiResponse(responseCode = "415",
+                    description = "Unsupported media type; request body must be application/json",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
     })
     @PostMapping
     public ResponseEntity<BookingResponse> book(
             @Parameter(description = "Cabin identifier", required = true, example = "3")
             @PathVariable Long cabinId,
-            @Parameter(description = "Client-generated idempotency key (1-128 characters). Reuse the same key when retrying the same request.",
-                    required = true, example = "b0f1c2d3-4e5f-6a7b-8c9d-0e1f2a3b4c5d")
+            @Parameter(description = "Client-generated UUID idempotency key. Reuse the same key when retrying the same request.",
+                    required = true, example = "b0f1c2d3-4e5f-4a7b-8c9d-0e1f2a3b4c5d",
+                    schema = @Schema(type = "string", format = "uuid",
+                            pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody CreateBookingRequest request) {
         BookingResponse created = service.book(cabinId, idempotencyKey, request);

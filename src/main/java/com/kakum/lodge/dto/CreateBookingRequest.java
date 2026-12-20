@@ -11,7 +11,7 @@ import java.time.LocalDate;
 public record CreateBookingRequest(
         @Schema(description = "Check-in date (inclusive), ISO-8601 yyyy-MM-dd", example = "2027-01-08")
         @NotNull LocalDate checkIn,
-        @Schema(description = "Check-out date (exclusive), must be after check-in", example = "2027-01-11")
+        @Schema(description = "Check-out date (exclusive), must be after check-in and at most 90 nights later", example = "2027-01-11")
         @NotNull LocalDate checkOut,
         @Schema(description = "Number of guests, at least 1 and no more than the cabin sleeps", example = "5")
         @NotNull @Min(1) Integer guests,

@@ -1,5 +1,6 @@
 package com.kakum.lodge.controller;
 
+import com.kakum.lodge.dto.BookingHistoryResponse;
 import com.kakum.lodge.dto.BookingRequest;
 import com.kakum.lodge.dto.BookingResponse;
 import com.kakum.lodge.service.BookingService;
@@ -32,9 +33,13 @@ public class BookingController {
 
     @Operation(summary = "List bookings",
             description = "Lists all bookings, or only those for a cabin when cabinId is supplied. An unknown cabinId returns an empty list.")
-    @ApiResponse(responseCode = "200", description = "Matching bookings ordered by id",
-            content = @Content(mediaType = "application/json",
-                    array = @ArraySchema(schema = @Schema(implementation = BookingResponse.class))))
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Matching bookings ordered by id",
+                    content = @Content(mediaType = "application/json",
+                            array = @ArraySchema(schema = @Schema(implementation = BookingResponse.class)))),
+            @ApiResponse(responseCode = "400", description = "cabinId filter is not a number",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
+    })
     @GetMapping
     public List<BookingResponse> list(
             @Parameter(description = "Optional cabin identifier filter", example = "2")
@@ -46,6 +51,8 @@ public class BookingController {
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Booking found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = BookingResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Booking id is not a number",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404", description = "Booking not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
     })
@@ -54,13 +61,37 @@ public class BookingController {
         return service.get(id);
     }
 
+    @Operation(summary = "Fetch the audit history of a booking",
+            description = """
+                    Returns the append-only CREATED, UPDATED, and DELETED events for a booking in append
+                    order, each with the full booking snapshot and the pricing snapshot taken at the time
+                    of the mutation. History survives a hard delete of the booking, so the history of a
+                    cancelled booking remains readable; an id with neither a booking nor any history
+                    returns 404.
+                    """)
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "History events for the booking, ordered by event id",
+                    content = @Content(mediaType = "application/json",
+                            array = @ArraySchema(schema = @Schema(implementation = BookingHistoryResponse.class)))),
+            @ApiResponse(responseCode = "400", description = "Booking id is not a number",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
+            @ApiResponse(responseCode = "404", description = "Booking not found and no history exists for the id",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
+    })
+    @GetMapping("/{id}/history")
+    public List<BookingHistoryResponse> history(
+            @Parameter(description = "Booking identifier", example = "1") @PathVariable Long id) {
+        return service.history(id);
+    }
+
     @Operation(summary = "Create a booking (front-desk CRUD)",
             description = "Existing front-desk booking endpoint. This endpoint does not perform overlap detection or idempotent retry handling; use POST /api/cabins/{cabinId}/bookings for the retry-safe guest flow.")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Booking created",
-                    headers = @Header(name = "Location", description = "URI of the created booking (/api/bookings/{id})"),
+                    headers = @Header(name = "Location", description = "URI of the created booking (/api/bookings/{id})",
+                            schema = @Schema(type = "string", example = "/api/bookings/3")),
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = BookingResponse.class))),
-            @ApiResponse(responseCode = "400", description = "Invalid booking input or check-out not after check-in",
+            @ApiResponse(responseCode = "400", description = "Invalid booking input, non-numeric cabin id, or check-out not after check-in",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404", description = "Cabin not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
@@ -78,7 +109,7 @@ public class BookingController {
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Booking updated",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = BookingResponse.class))),
-            @ApiResponse(responseCode = "400", description = "Invalid booking input or check-out not after check-in",
+            @ApiResponse(responseCode = "400", description = "Invalid booking input, non-numeric booking id, or check-out not after check-in",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404", description = "Booking or cabin not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
@@ -92,6 +123,8 @@ public class BookingController {
     @Operation(summary = "Delete a booking (front-desk CRUD)")
     @ApiResponses({
             @ApiResponse(responseCode = "204", description = "Booking deleted"),
+            @ApiResponse(responseCode = "400", description = "Booking id is not a number",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
             @ApiResponse(responseCode = "404", description = "Booking not found",
                     content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
     })
