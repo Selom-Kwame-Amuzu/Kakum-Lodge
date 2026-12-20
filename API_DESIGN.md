@@ -95,13 +95,30 @@ Booking creation/update resolves price through a `BookingPricing` service abstra
 
 `GET/POST/PUT/DELETE /api/cabins`, `GET /api/bookings`, `GET/POST/PUT/DELETE /api/bookings/{id}` keep their current URIs, payloads, status codes, and validation behaviour. In particular, legacy `POST /api/bookings` remains a front-desk endpoint without overlap/idempotency rules.
 
-## 7. One improvement beyond the brief (proposed)
+## 7. One improvement beyond the brief (implemented)
 
-`GET /api/cabins/{cabinId}/availability?from=YYYY-MM-DD&to=YYYY-MM-DD`
+`GET /api/cabins/{cabinId}/quote?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
-Returns `{ cabinId, from, to, available }` with `400` for invalid ranges and `404` for an unknown cabin, reusing the same service-layer overlap rule as booking creation. Value: the guest app can show availability and avoid doomed create requests on a poor connection; it also gives the front desk a direct availability check.
+Returns a price quote without creating a booking:
 
-Alternative if preferred: `GET /api/bookings/{id}/history` to expose the audit trail directly to the front desk for dispute resolution. The default is the availability endpoint, since history read-back is arguably part of the brief's history requirement.
+```json
+{
+  "cabinId": 3,
+  "from": "2027-01-08",
+  "to": "2027-01-11",
+  "nights": 3,
+  "total": 3600.00,
+  "nightlyRates": [
+    { "date": "2027-01-08", "rate": 1200.00 },
+    { "date": "2027-01-09", "rate": 1200.00 },
+    { "date": "2027-01-10", "rate": 1200.00 }
+  ]
+}
+```
+
+- `200 OK` when the quote is calculated; `400 Bad Request` with field detail for missing/invalid `from`/`to` or `to <= from`; `404 Not Found` for an unknown cabin.
+- Uses the same `BookingPricing` abstraction as booking creation, so seasonal pricing will flow through here automatically.
+- Value: guests and the front desk can see the full cost and nightly breakdown before committing, reducing surprises and abandoned bookings; it also makes the seasonal-pricing seam visible to clients without a booking being created.
 
 ## 8. OpenAPI
 

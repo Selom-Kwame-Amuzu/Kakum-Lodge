@@ -3,6 +3,8 @@ package com.kakum.lodge.service;
 import com.kakum.lodge.dto.BookingRequest;
 import com.kakum.lodge.dto.BookingResponse;
 import com.kakum.lodge.dto.CreateBookingRequest;
+import com.kakum.lodge.dto.NightlyRateResponse;
+import com.kakum.lodge.dto.PriceQuoteResponse;
 import com.kakum.lodge.exception.BadRequestException;
 import com.kakum.lodge.exception.ConflictException;
 import com.kakum.lodge.exception.NotFoundException;
@@ -20,6 +22,8 @@ import com.kakum.lodge.repository.IdempotencyRepository;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -143,6 +147,34 @@ public class BookingService {
                 return toResponse(saved);
             }
         }
+    }
+
+    /**
+     * Calculates a price quote for a stay without creating a booking.
+     * Uses the same BookingPricing abstraction as booking creation.
+     */
+    public PriceQuoteResponse quote(Long cabinId, LocalDate from, LocalDate to) {
+        Cabin cabin = cabins.findById(cabinId)
+                .orElseThrow(() -> new NotFoundException("Cabin " + cabinId + " not found"));
+        Map<String, String> fields = new LinkedHashMap<>();
+        if (from == null) {
+            fields.put("from", "must not be null");
+        }
+        if (to == null) {
+            fields.put("to", "must not be null");
+        }
+        if (!fields.isEmpty()) {
+            throw new BadRequestException("Invalid quote request", fields);
+        }
+        if (!to.isAfter(from)) {
+            throw new BadRequestException("Check-out must be after check-in",
+                    Map.of("to", "must be after from"));
+        }
+        PriceQuote quote = pricing.quote(cabin, from, to);
+        List<NightlyRateResponse> rates = quote.nightlyRates().stream()
+                .map(n -> new NightlyRateResponse(n.date(), n.rate()))
+                .toList();
+        return new PriceQuoteResponse(cabin.getId(), from, to, quote.nights(), quote.total(), rates);
     }
 
     private void validateIdempotencyKey(String key) {

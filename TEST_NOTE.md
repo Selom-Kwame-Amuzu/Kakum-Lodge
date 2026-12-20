@@ -14,6 +14,7 @@ All existing tests (`CabinApiTest` and `BookingApiTest`) are unchanged and conti
 - **Overlap conflict:** a booking whose dates overlap an existing booking for the same cabin returns `409 Conflict`; back-to-back stays (check-out equals the next check-in) are allowed.
 - **Not found:** booking an unknown cabin returns `404 Not Found`.
 - **Validation / bad input (all `400` with `ApiError`):** missing `Idempotency-Key` (`fields["Idempotency-Key"]`), `checkOut` not after `checkIn`, guest count above cabin capacity, missing/invalid request fields, malformed JSON, and non-numeric cabin id.
+- **Price quote endpoint:** `CabinQuoteApiTest` covers the flat-rate total and nightly breakdown, cabin-specific rates, booking list remaining unchanged, unknown cabin `404`, missing/malformed dates, and `to` not after `from`.
 
 ## What is not covered
 
@@ -21,6 +22,6 @@ All existing tests (`CabinApiTest` and `BookingApiTest`) are unchanged and conti
 - **Persistence across restarts or multiple instances:** bookings, idempotency records, and history are in-memory. Restart durability, multi-instance coordination, and database-level constraints are not tested because no database is present.
 - **Idempotency key TTL/cleanup:** keys live for the process lifetime; expiry or cleanup behaviour is not implemented or tested.
 - **History read-back:** history events and pricing snapshots are recorded internally by `BookingHistoryRepository`, but there is no public history endpoint and no test asserting history contents through the API.
-- **Seasonal pricing:** only the flat-rate pricing seam is implemented and tested indirectly; date-dependent seasonal rates are not implemented yet.
+- **Seasonal pricing:** only the flat-rate pricing seam is implemented. `CabinQuoteApiTest` covers the quote endpoint's flat-rate total, per-night breakdown, and validation errors, but date-dependent seasonal rates are not implemented yet.
 - **Legacy endpoint overlap/retry behaviour:** existing `POST /api/bookings` and `PUT /api/bookings/{id}` remain intentionally unchanged and still do not enforce overlap or idempotency rules; that limitation is by design for backward compatibility.
 - **Other unhandled infrastructure errors:** authentication/authorization, rate limiting, and unexpected `500` responses are outside the current scope.
