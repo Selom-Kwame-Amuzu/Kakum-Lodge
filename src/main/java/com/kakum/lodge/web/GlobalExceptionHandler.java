@@ -3,6 +3,7 @@ package com.kakum.lodge.web;
 import com.kakum.lodge.exception.BadRequestException;
 import com.kakum.lodge.exception.ConflictException;
 import com.kakum.lodge.exception.NotFoundException;
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -18,7 +19,14 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    public record ApiError(Instant timestamp, int status, String error, String message, Map<String, String> fields) {}
+    @Schema(description = "Standard error response returned by all handled error paths")
+    public record ApiError(
+            @Schema(description = "Time the error occurred", example = "2026-12-20T12:00:00Z") Instant timestamp,
+            @Schema(description = "HTTP status code", example = "409") int status,
+            @Schema(description = "HTTP reason phrase", example = "Conflict") String error,
+            @Schema(description = "Human-readable explanation of the error", example = "Cabin 3 is already booked for the requested dates") String message,
+            @Schema(description = "Field-level validation details keyed by field or header name; empty when not applicable",
+                    example = "{\"checkOut\":\"must be after check-in\"}") Map<String, String> fields) {}
 
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<ApiError> notFound(NotFoundException ex) {

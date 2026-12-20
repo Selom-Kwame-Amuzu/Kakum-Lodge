@@ -3,6 +3,16 @@ package com.kakum.lodge.controller;
 import com.kakum.lodge.dto.BookingRequest;
 import com.kakum.lodge.dto.BookingResponse;
 import com.kakum.lodge.service.BookingService;
+import com.kakum.lodge.web.GlobalExceptionHandler;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -11,6 +21,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import java.net.URI;
 import java.util.List;
 
+@Tag(name = "Bookings", description = "Front-desk booking CRUD")
 @RestController
 @RequestMapping("/api/bookings")
 public class BookingController {
@@ -19,14 +30,41 @@ public class BookingController {
 
     public BookingController(BookingService service) { this.service = service; }
 
+    @Operation(summary = "List bookings",
+            description = "Lists all bookings, or only those for a cabin when cabinId is supplied. An unknown cabinId returns an empty list.")
+    @ApiResponse(responseCode = "200", description = "Matching bookings ordered by id",
+            content = @Content(mediaType = "application/json",
+                    array = @ArraySchema(schema = @Schema(implementation = BookingResponse.class))))
     @GetMapping
-    public List<BookingResponse> list(@RequestParam(required = false) Long cabinId) {
+    public List<BookingResponse> list(
+            @Parameter(description = "Optional cabin identifier filter", example = "2")
+            @RequestParam(required = false) Long cabinId) {
         return service.list(cabinId);
     }
 
+    @Operation(summary = "Fetch a booking by id")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Booking found",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = BookingResponse.class))),
+            @ApiResponse(responseCode = "404", description = "Booking not found",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
+    })
     @GetMapping("/{id}")
-    public BookingResponse get(@PathVariable Long id) { return service.get(id); }
+    public BookingResponse get(@Parameter(description = "Booking identifier", example = "1") @PathVariable Long id) {
+        return service.get(id);
+    }
 
+    @Operation(summary = "Create a booking (front-desk CRUD)",
+            description = "Existing front-desk booking endpoint. This endpoint does not perform overlap detection or idempotent retry handling; use POST /api/cabins/{cabinId}/bookings for the retry-safe guest flow.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "Booking created",
+                    headers = @Header(name = "Location", description = "URI of the created booking (/api/bookings/{id})"),
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = BookingResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Invalid booking input or check-out not after check-in",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
+            @ApiResponse(responseCode = "404", description = "Cabin not found",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
+    })
     @PostMapping
     public ResponseEntity<BookingResponse> create(@Valid @RequestBody BookingRequest request) {
         BookingResponse created = service.create(request);
@@ -35,13 +73,30 @@ public class BookingController {
         return ResponseEntity.created(location).body(created);
     }
 
+    @Operation(summary = "Update a booking (front-desk CRUD)",
+            description = "Replaces an existing booking. This endpoint does not perform overlap detection.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Booking updated",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = BookingResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Invalid booking input or check-out not after check-in",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class))),
+            @ApiResponse(responseCode = "404", description = "Booking or cabin not found",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
+    })
     @PutMapping("/{id}")
-    public BookingResponse update(@PathVariable Long id, @Valid @RequestBody BookingRequest request) {
+    public BookingResponse update(@Parameter(description = "Booking identifier", example = "1") @PathVariable Long id,
+                                  @Valid @RequestBody BookingRequest request) {
         return service.update(id, request);
     }
 
+    @Operation(summary = "Delete a booking (front-desk CRUD)")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Booking deleted"),
+            @ApiResponse(responseCode = "404", description = "Booking not found",
+                    content = @Content(mediaType = "application/json", schema = @Schema(implementation = GlobalExceptionHandler.ApiError.class)))
+    })
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable Long id) {
+    public ResponseEntity<Void> delete(@Parameter(description = "Booking identifier", example = "1") @PathVariable Long id) {
         service.delete(id);
         return ResponseEntity.noContent().build();
     }
