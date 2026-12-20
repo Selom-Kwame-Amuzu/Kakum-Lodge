@@ -32,6 +32,13 @@ public class BookingRepository {
 
     public Optional<Booking> findById(Long id) { return Optional.ofNullable(store.get(id)); }
 
+    public boolean existsOverlap(Long cabinId, LocalDate checkIn, LocalDate checkOut, Long excludeBookingId) {
+        return store.values().stream()
+                .filter(b -> b.getCabinId().equals(cabinId))
+                .filter(b -> excludeBookingId == null || !b.getId().equals(excludeBookingId))
+                .anyMatch(b -> checkIn.isBefore(b.getCheckOut()) && b.getCheckIn().isBefore(checkOut));
+    }
+
     public Booking save(Booking b) {
         Long id = b.getId() != null ? b.getId() : sequence.incrementAndGet();
         Booking saved = new Booking(id, b.getCabinId(), b.getCheckIn(), b.getCheckOut(),
