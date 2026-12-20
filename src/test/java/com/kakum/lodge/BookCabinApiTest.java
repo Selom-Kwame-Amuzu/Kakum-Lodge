@@ -9,6 +9,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.hamcrest.Matchers.endsWith;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -170,5 +171,114 @@ class BookCabinApiTest {
                 .andExpect(jsonPath("$.fields.guests").exists())
                 .andExpect(jsonPath("$.fields.guestName").exists())
                 .andExpect(jsonPath("$.fields.phone").exists());
+    }
+
+    @Test
+    void rejectsMalformedJsonWithApiError() throws Exception {
+        mockMvc.perform(post("/api/cabins/3/bookings")
+                        .header("Idempotency-Key", "key-malformed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"checkIn\":"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.message").exists())
+                .andExpect(jsonPath("$.fields").isMap());
+    }
+
+    @Test
+    void rejectsANonNumericCabinIdWithFieldDetail() throws Exception {
+        mockMvc.perform(post("/api/cabins/not-a-number/bookings")
+                        .header("Idempotency-Key", "key-bad-path")
+                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields.cabinId").exists());
+    }
+
+    @Test
+    void reusingAKeyForADifferentCabinIsAConflict() throws Exception {
+        mockMvc.perform(post("/api/cabins/3/bookings")
+                        .header("Idempotency-Key", "key-cabin-change")
+                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/cabins/1/bookings")
+                        .header("Idempotency-Key", "key-cabin-change")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"checkIn":"2027-02-01","checkOut":"2027-02-03","guests":2,
+                                 "guestName":"Nana Asante","phone":"0277001122"}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409));
+
+        mockMvc.perform(get("/api/bookings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3));
+    }
+
+    @Test
+    void aFailedAttemptDoesNotConsumeTheIdempotencyKey() throws Exception {
+        String overlapping = """
+                {"checkIn":"2026-12-22","checkOut":"2026-12-24","guests":3,
+                 "guestName":"Ama Mensah","phone":"0200000000"}
+                """;
+        mockMvc.perform(post("/api/cabins/2/bookings")
+                        .header("Idempotency-Key", "key-after-failure")
+                        .contentType(MediaType.APPLICATION_JSON).content(overlapping))
+                .andExpect(status().isConflict());
+
+        // Remove the conflicting seed booking, then retry the exact same request.
+        mockMvc.perform(delete("/api/bookings/1")).andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/cabins/2/bookings")
+                        .header("Idempotency-Key", "key-after-failure")
+                        .contentType(MediaType.APPLICATION_JSON).content(overlapping))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.cabinId").value(2));
+
+        mockMvc.perform(get("/api/bookings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void concurrentIdenticalRetriesCreateOnlyOneBooking() throws Exception {
+        int statusOne;
+        int statusTwo;
+        String bodyOne;
+        String bodyTwo;
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<org.springframework.test.web.servlet.MvcResult> call = () -> {
+                start.await();
+                return mockMvc.perform(post("/api/cabins/3/bookings")
+                                .header("Idempotency-Key", "key-concurrent")
+                                .contentType(MediaType.APPLICATION_JSON).content(BODY))
+                        .andReturn();
+            };
+            java.util.concurrent.Future<org.springframework.test.web.servlet.MvcResult> first = pool.submit(call);
+            java.util.concurrent.Future<org.springframework.test.web.servlet.MvcResult> second = pool.submit(call);
+            start.countDown();
+            org.springframework.test.web.servlet.MvcResult resultOne = first.get();
+            org.springframework.test.web.servlet.MvcResult resultTwo = second.get();
+            statusOne = resultOne.getResponse().getStatus();
+            statusTwo = resultTwo.getResponse().getStatus();
+            bodyOne = resultOne.getResponse().getContentAsString();
+            bodyTwo = resultTwo.getResponse().getContentAsString();
+        } finally {
+            pool.shutdownNow();
+        }
+
+        org.junit.jupiter.api.Assertions.assertEquals(201, statusOne);
+        org.junit.jupiter.api.Assertions.assertEquals(201, statusTwo);
+        Object idOne = com.jayway.jsonpath.JsonPath.read(bodyOne, "$.id");
+        Object idTwo = com.jayway.jsonpath.JsonPath.read(bodyTwo, "$.id");
+        org.junit.jupiter.api.Assertions.assertEquals(idOne, idTwo);
+
+        mockMvc.perform(get("/api/bookings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3));
     }
 }
